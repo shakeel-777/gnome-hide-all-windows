@@ -1,3 +1,4 @@
+import Gdk from 'gi://Gdk';
 import Gtk from 'gi://Gtk';
 import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
@@ -5,14 +6,16 @@ import Gio from 'gi://Gio';
 import { ExtensionPreferences } from 'resource:///org/gnome/shell/extensions/prefs.js';
 
 const SETTINGS_KEY = 'toggle-hide-windows';
+const ShortcutLabel = Adw.ShortcutLabel ?? Gtk.ShortcutLabel;
 
 const MODIFIER_KEYVALS = new Set([
-    Gtk.KEY_Shift_L, Gtk.KEY_Shift_R,
-    Gtk.KEY_Control_L, Gtk.KEY_Control_R,
-    Gtk.KEY_Alt_L, Gtk.KEY_Alt_R,
-    Gtk.KEY_Super_L, Gtk.KEY_Super_R,
-    Gtk.KEY_Meta_L, Gtk.KEY_Meta_R,
-    Gtk.KEY_ISO_Level3_Shift,
+    Gdk.KEY_Shift_L, Gdk.KEY_Shift_R,
+    Gdk.KEY_Control_L, Gdk.KEY_Control_R,
+    Gdk.KEY_Alt_L, Gdk.KEY_Alt_R,
+    Gdk.KEY_Super_L, Gdk.KEY_Super_R,
+    Gdk.KEY_Meta_L, Gdk.KEY_Meta_R,
+    Gdk.KEY_Hyper_L, Gdk.KEY_Hyper_R,
+    Gdk.KEY_ISO_Level3_Shift, Gdk.KEY_ISO_Level5_Shift,
 ]);
 
 export default class HideAllWindowsPreferences extends ExtensionPreferences {
@@ -31,7 +34,7 @@ export default class HideAllWindowsPreferences extends ExtensionPreferences {
         const shortcutRow = new Adw.ActionRow({ title: 'Toggle hide all windows' });
         shortcutGroup.add(shortcutRow);
 
-        const shortcutLabel = new Gtk.ShortcutLabel({
+        const shortcutLabel = new ShortcutLabel({
             valign: Gtk.Align.CENTER,
             disabled_text: 'Not set',
         });
@@ -82,6 +85,7 @@ export default class HideAllWindowsPreferences extends ExtensionPreferences {
             title: 'Set Shortcut',
             transient_for: parentWindow,
             modal: true,
+            destroy_with_parent: true,
             default_width: 340,
             default_height: 130,
         });
@@ -110,7 +114,7 @@ export default class HideAllWindowsPreferences extends ExtensionPreferences {
         dialog.add_controller(controller);
 
         controller.connect('key-pressed', (_ctrl, keyval, _keycode, state) => {
-            if (keyval === Gtk.KEY_Escape) {
+            if (keyval === Gdk.KEY_Escape) {
                 dialog.close();
                 return true;
             }

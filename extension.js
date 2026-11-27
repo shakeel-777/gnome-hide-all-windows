@@ -1,7 +1,7 @@
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 
-import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
+import { Extension, InjectionManager } from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { Workspace } from 'resource:///org/gnome/shell/ui/workspace.js';
 
@@ -20,13 +20,13 @@ export default class HideAllWindowsExtension extends Extension {
         // Since GNOME 40 that method also includes minimized windows, so
         // actor.hide() alone is not enough — we must patch the filter too.
         const hiddenState = this._hiddenState;
-        const originalIsOverviewWindow = Workspace.prototype._isOverviewWindow;
-        this._originalIsOverviewWindow = originalIsOverviewWindow;
-        Workspace.prototype._isOverviewWindow = function (win) {
-            if (hiddenState.has(win.get_id()))
-                return false;
-            return originalIsOverviewWindow.call(this, win);
-        };
+        this._injectionManager = new InjectionManager();
+        this._injectionManager.overrideMethod(Workspace.prototype, '_isOverviewWindow',
+            originalMethod => function (win) {
+                if (win && hiddenState.has(win.get_id()))
+                    return false;
+                return originalMethod.call(this, win);
+            });
 
         Main.wm.addKeybinding(
             KEYBINDING_NAME,
@@ -39,20 +39,18 @@ export default class HideAllWindowsExtension extends Extension {
 
     disable() {
         // Never leave the user with permanently hidden windows if the
-        // extension gets disabled (updates, crashes, manual toggle-off).
-        if (this._hidden)
-            this._restoreAll();
+        // extension gets disabled (updates, screen lock, manual toggle-off).
+        if (this._hiddenState?.size > 0)
+            this._restoreAll(true);
 
         Main.wm.removeKeybinding(KEYBINDING_NAME);
 
-        // Restore the original prototype method so no other code is affected.
-        if (this._originalIsOverviewWindow) {
-            Workspace.prototype._isOverviewWindow = this._originalIsOverviewWindow;
-            this._originalIsOverviewWindow = null;
-        }
+        this._injectionManager?.clear();
+        this._injectionManager = null;
 
         this._settings = null;
         this._hiddenState = null;
+        this._hidden = false;
     }
 
     _toggle() {
@@ -74,7 +72,7 @@ export default class HideAllWindowsExtension extends Extension {
         return global.get_window_actors()
             .map(actor => actor.meta_window)
             .filter(win => win && win.get_window_type() === Meta.WindowType.NORMAL)
-            .filter(win => !onlyCurrentWorkspace || win.get_workspace() === activeWorkspace);
+            .filter(win => !onlyCurrentWorkspace || !activeWorkspace || win.located_on_workspace(activeWorkspace));
     }
 
     _hideAll() {
@@ -95,19 +93,24 @@ export default class HideAllWindowsExtension extends Extension {
             // _restoreAll never touches a destroyed window. Also reset _hidden
             // if the map empties entirely — otherwise the toggle gets stuck.
             const unmanagingSignalId = win.connect('unmanaging', () => {
-                this._hiddenState.delete(id);
-                if (this._hiddenState.size === 0)
+                this._hiddenState?.delete(id);
+                if (this._hiddenState && this._hiddenState.size === 0)
                     this._hidden = false;
             });
 
             this._hiddenState.set(id, { window: win, wasMinimized, unmanagingSignalId });
 
-            if (!wasMinimized)
-                win.minimize();
+            if (!wasMinimized) {
+                const actor = win.get_compositor_private();
+                if (win.can_minimize()) {
+                    if (actor && win.showing_on_its_workspace())
+                        Main.wm.skipNextEffect(actor);
+                    win.minimize();
+                }
 
-            const actor = win.get_compositor_private();
-            if (actor)
-                actor.hide();
+                if (actor)
+                    actor.hide();
+            }
         }
 
         // Only flip to "hidden" state if we actually hid something.
@@ -116,18 +119,29 @@ export default class HideAllWindowsExtension extends Extension {
         this._hidden = this._hiddenState.size > 0;
     }
 
-    _restoreAll() {
-        for (const entry of this._hiddenState.values()) {
+    _restoreAll(immediate = false) {
+        const activeWorkspace = global.workspace_manager.get_active_workspace();
+
+        for (const entry of [...this._hiddenState.values()]) {
             const { window: win, wasMinimized, unmanagingSignalId } = entry;
 
             win.disconnect(unmanagingSignalId);
 
-            const actor = win.get_compositor_private();
-            if (actor)
-                actor.show();
+            if (wasMinimized)
+                continue;
 
-            if (!wasMinimized)
+            const actor = win.get_compositor_private();
+            const onActiveWorkspace = activeWorkspace && win.located_on_workspace(activeWorkspace);
+            const hasMonitor = Main.layoutManager.monitors[win.get_monitor()] !== undefined;
+
+            if (actor && win.minimized && onActiveWorkspace && (immediate || !hasMonitor))
+                Main.wm.skipNextEffect(actor);
+
+            if (win.minimized)
                 win.unminimize();
+
+            if (actor && onActiveWorkspace)
+                actor.show();
         }
 
         this._hiddenState.clear();
